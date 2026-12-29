@@ -146,6 +146,59 @@ export async function fillField(page: Page, label: string, value: string): Promi
 }
 
 /**
+ * Scroll a labelled control into the viewport before it is clicked.
+ *
+ * The engine's `click` reads the semantics node's `getBoundingClientRect()`
+ * centre and issues a `page.mouse.click` at that viewport coordinate. A
+ * control below the fold has a rect whose `y` is past the viewport height, so
+ * the synthetic click lands on nothing: the control is never pressed and the
+ * action silently does not happen - the symptom a person's scroll-first click
+ * never produces. The criterion create form (nine fields) pushed its Save
+ * button to y=754 in a 720px viewport, so the submit never fired a POST and
+ * the page stayed on the form.
+ *
+ * Only an off-screen node is scrolled: calling `scrollIntoView` on a node that
+ * is already visible can re-render an open Flutter dropdown overlay and close
+ * the menu it belongs to.
+ */
+export async function scrollIntoView(
+  page: Page,
+  label: string,
+  exact = false,
+): Promise<void> {
+  await page.evaluate(
+    ({ needle, isExact }) => {
+      const n = needle.trim().toLowerCase();
+      const els = Array.from(document.querySelectorAll('flt-semantics'));
+      let button: Element | null = null;
+      let leaf: Element | null = null;
+      for (const el of els) {
+        const raw = `${el.textContent ?? ''} ${el.getAttribute('aria-label') ?? ''}`
+          .trim()
+          .toLowerCase();
+        if (isExact ? raw !== n : !raw.includes(n)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) continue;
+        const role = el.getAttribute('role');
+        const hasChild = el.querySelector('flt-semantics') !== null;
+        if (role === 'button') button = el;
+        else if (!hasChild && role !== 'textbox') leaf = el;
+      }
+      const best = button ?? leaf;
+      if (!best) return;
+      const r = best.getBoundingClientRect();
+      const inViewport =
+        r.y >= 0 &&
+        r.y + r.height <= window.innerHeight &&
+        r.x >= 0 &&
+        r.x + r.width <= window.innerWidth;
+      if (!inViewport) best.scrollIntoView({ block: 'center', inline: 'center' });
+    },
+    { needle: label, isExact: exact },
+  );
+}
+
+/**
  * Choose one option of a console select field.
  *
  * The renderer paints a `Select` as a Flutter dropdown: clicking the field's
@@ -183,6 +236,9 @@ export async function submitForm(
   for (const field of fields) {
     await fillField(page, field.label, field.value);
   }
+  // Scroll the submit control into the viewport first: a click at an
+  // off-screen rect lands on nothing (see scrollIntoView).
+  await scrollIntoView(page, submitLabel, false);
   await click(page, submitLabel, false, 15_000);
   logStep(`submitted "${submitLabel}" (${fields.length} field(s))`, 'console');
   const deadline = Date.now() + redirectTimeoutMs;
@@ -225,6 +281,9 @@ export async function submitFormWithSelects(
   for (const sel of selects) {
     await selectField(page, sel.label, sel.option);
   }
+  // Scroll the submit control into the viewport first: a click at an
+  // off-screen rect lands on nothing (see scrollIntoView).
+  await scrollIntoView(page, submitLabel, false);
   await click(page, submitLabel, false, 15_000);
   logStep(
     `submitted "${submitLabel}" (${fields.length} field(s), ${selects.length} select(s))`,
@@ -266,6 +325,9 @@ export async function submitExpectingRefusal(
   for (const field of fields) {
     await fillField(page, field.label, field.value);
   }
+  // Scroll the submit control into the viewport first: a click at an
+  // off-screen rect lands on nothing (see scrollIntoView).
+  await scrollIntoView(page, submitLabel, false);
   await click(page, submitLabel, false, 15_000);
   const deadline = Date.now() + timeoutMs;
   let text = '';

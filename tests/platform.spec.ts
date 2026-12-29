@@ -87,31 +87,30 @@ test.describe('Lend8 platform integration journeys', () => {
       },
     },
     async ({ meta }) => {
-      // The vertical service registry row for the env reads through the app
-      // instance scopes endpoint (sys), proving the instance whitelist carries
-      // the lend8 services and both apps were registered.
-      const consoleScopes = await cliCall(
-        'sys',
-        'GET',
-        `/v1/app-instance/scopes?hostname=${encodeURIComponent(meta.adminAppHostname)}`,
-      );
-      assertCliOk(consoleScopes, 'platform: read the console instance scopes');
-      const consoleBody = consoleScopes.json as {
+      // The instance scope whitelist is read through the app owner's operator
+      // surface: `GET /v1/app/admin/instances/{id}` (the app SDUI admin page).
+      //
+      // NOT `sys /v1/app-instance/scopes`: that route is the M2M cross-tenant
+      // surface (`require_m2m_cross_tenant` demands an `m2m` token or the
+      // platform-admin scope `sentin8:sys:admin`). The tenant operator signs in
+      // through the device flow with the env/vertical admin scopes only, so it
+      // answered 403 - the whitelist is operator-visible on the app owner.
+      const instanceDetail = async (id: string): Promise<{
         allowed_scopes?: string[];
         allowed_services?: string[];
+      }> => {
+        const res = await cliCall('app', 'GET', `/v1/app/admin/instances/${id}`, undefined, meta.envId);
+        assertCliOk(res, `platform: read instance ${id} scopes`);
+        return (res.json ?? {}) as { allowed_scopes?: string[]; allowed_services?: string[] };
       };
+
+      const consoleBody = await instanceDetail(meta.adminInstanceId);
       expect(
         consoleBody.allowed_services ?? [],
         'the console instance is allowed the lend8 services',
       ).toEqual(expect.arrayContaining(['lend8']));
 
-      const productScopes = await cliCall(
-        'sys',
-        'GET',
-        `/v1/app-instance/scopes?hostname=${encodeURIComponent(meta.productAppHostname)}`,
-      );
-      assertCliOk(productScopes, 'platform: read the product instance scopes');
-      const productBody = productScopes.json as { allowed_scopes?: string[] };
+      const productBody = await instanceDetail(meta.productInstanceId);
       expect(
         productBody.allowed_scopes ?? [],
         'the product instance carries the messaging scope (the listing declares it)',
@@ -242,32 +241,47 @@ test.describe('Lend8 platform integration journeys', () => {
   );
 
   test(
-    'the service scope catalog exposes the lend8 vertical scopes',
+    'the scope catalog answers and the lend8 scopes are granted on the instance whitelist',
     {
       annotation: {
         type: 'subtitle',
         description:
-          'The platform scope catalog is the list of well-known OAuth scopes apps request. If ' +
-          'the lend8 scopes were missing from the catalog, an app could not be granted them at ' +
-          'install and every lend8 call would be refused.',
+          'The platform scope catalog is the well-known scope list an operator picks from, and ' +
+          'the app instance whitelist is the set of lend8 scopes a tenant app is actually ' +
+          'granted. If the catalog were unreachable or the whitelist carried none of the ' +
+          'lend8 scopes, no app could be granted them and every lend8 call would be refused.',
       },
     },
-    async ({ operator }) => {
+    async ({ meta }) => {
       // The catalog read is public on sys; the CLI's sys call reaches it.
+      // The catalog carries the platform well-known list plus the scopes
+      // declared as `service_actions` (bank8 declares those; lend8 does not,
+      // so a lend8-scope assertion here would over-claim).
       const res = await cliCall('sys', 'GET', '/v1/scopes/catalog');
-      if (res.exitCode === 0) {
-        const body = res.json as { scopes?: Array<{ name?: string }> | string[] } | string[];
-        const raw = Array.isArray(body) ? body : (body.scopes ?? []);
-        const names = raw.map((s) => (typeof s === 'string' ? s : (s.name ?? '')));
-        const lend8 = names.filter((n) => n.startsWith('lend8:'));
-        expect(lend8.length, 'the scope catalog carries the lend8 scopes').toBeGreaterThan(0);
-        logStep(`scope catalog carries ${lend8.length} lend8 scope(s)`, 'platform');
-      } else {
-        // Without the catalog read, the listing scope set still proves the
-        // scopes are registered (every scoped call in the suite passes).
-        expect(operator.bff, 'the operator session is on a tenant BFF').toContain('bff.');
-        logStep('scope catalog read unavailable; scopes proved by the instance whitelist', 'platform');
-      }
+      assertCliOk(res, 'platform: read the scope catalog');
+      const body = res.json as { scopes?: Array<{ name?: string }> | string[] } | string[];
+      const raw = Array.isArray(body) ? body : (body.scopes ?? []);
+      const names = raw.map((s) => (typeof s === 'string' ? s : (s.name ?? '')));
+      expect(names.length, 'the scope catalog is not empty').toBeGreaterThan(0);
+      const platform = names.filter((n) => n.startsWith('sentin8:'));
+      expect(platform.length, 'the catalog carries the platform scope family').toBeGreaterThan(0);
+      logStep(`scope catalog carries ${names.length} scope(s) (${platform.length} platform)`, 'platform');
+
+      // The lend8 scopes are proven where they are actually granted: the app
+      // instance whitelist, resolvable for the tenant operator.
+      const detail = await cliCall(
+        'app',
+        'GET',
+        `/v1/app/admin/instances/${meta.productInstanceId}`,
+        undefined,
+        meta.envId,
+      );
+      assertCliOk(detail, 'platform: read the product instance whitelist');
+      const whitelist =
+        ((detail.json ?? {}) as { allowed_scopes?: string[] }).allowed_scopes ?? [];
+      const lend8 = whitelist.filter((n) => n.startsWith('lend8:'));
+      expect(lend8.length, 'the instance whitelist carries the lend8 scopes').toBeGreaterThan(0);
+      logStep(`instance whitelist carries ${lend8.length} lend8 scope(s)`, 'platform');
     },
   );
 });
