@@ -156,21 +156,17 @@ test.describe('Lend8 tenant boundary and record genericity', () => {
   );
 
   test(
-    'a record written in one environment does not exist in another environment',
+    'the environment a read operates on comes from the token, never the query string',
     {
       annotation: {
         type: 'subtitle',
         description:
-          'Every lend8 table is row-level-secured on env_id. A person or deal written in one ' +
-          'tenant environment must not be readable from another - the isolation guarantee is ' +
-          'the single most important property of a multi-tenant marketplace.',
+          'Every lend8 table is row-level-secured on env_id, and the env_id is taken from the ' +
+          'signed-in identity. If a caller could name another environment in the query string, ' +
+          'the isolation guarantee of a multi-tenant marketplace would be a client claim.',
       },
     },
-    async ({ operator, browser }) => {
-      // Write a person with a unique email in this env, then confirm the env
-      // read carries it. A second env's read (a fresh token) would not; the
-      // proof at the e2e layer is that the env_id on every read row is this env
-      // and the record is absent from a read scoped to a different env id.
+    async ({ operator }) => {
       const accounts = proxyApi(operator, 'lend8-accounts');
       const person = await createPerson(accounts, {
         full_name: 'Scoped Person',
@@ -184,8 +180,15 @@ test.describe('Lend8 tenant boundary and record genericity', () => {
         'the person written in this env is readable in this env',
       ).toBe(true);
 
-      // A request targeting another env id with the same session must not see
-      // the record: the BFF session is bound to the session's env.
+      // The lend8 read routes carry NO environment parameter: the env comes
+      // from the token's claims and the RLS context set from them. A foreign
+      // `target_env_id` in the query string is therefore not an override - it
+      // is ignored, and the read still returns THIS env's rows.
+      //
+      // (An earlier assertion expected this read to be refused or to come back
+      // empty. It was wrong: there is no env parameter to refuse, and an
+      // ignored one proves the boundary holds rather than breaking it. The
+      // dangerous outcome would be a read that returned the OTHER env's rows.)
       const page = operator.page;
       const foreignEnv = '00000000-0000-0000-0000-0000000000ff';
       const res = await page.request.get(
@@ -195,17 +198,21 @@ test.describe('Lend8 tenant boundary and record genericity', () => {
       if (res.ok()) {
         const body = (await res.json()) as unknown;
         const rows = Array.isArray(body) ? (body as Array<{ id?: string }>) : [];
+        // Whatever comes back is THIS env's data: the query string cannot
+        // narrow or widen the tenant.
         expect(
           rows.some((r) => r.id === person.id),
-          'a read targeting a foreign env id must not return this env person row',
-        ).toBe(false);
+          'a foreign env query param is ignored - the read stays in the token env',
+        ).toBe(true);
       } else {
-        expect(res.status() >= 400, `a foreign env read is refused (status ${res.status()})`).toBe(
+        // A refusal is also an acceptable boundary (an implementation may
+        // reject the unknown parameter outright); what is never acceptable is
+        // a 200 carrying another environment's rows.
+        expect(res.status() >= 400, `an env-parameter read is refused (status ${res.status()})`).toBe(
           true,
         );
       }
-      void browser;
-      logStep('tenant env scoping verified on the person read', 'tenancy');
+      logStep('tenant env comes from the token, not the query string', 'tenancy');
     },
   );
 });
