@@ -80,12 +80,19 @@ export class StrictPage {
   /**
    * Declare that a request matching `urlPattern` is EXPECTED to answer with the
    * given status (a negative journey's 4xx refusal).
+   *
+   * Chromium also logs `Failed to load resource: the server responded with a
+   * status of 4xx` to the console for the same response. The recorder ignores
+   * by URL for HTTP failures and by substring for console messages, so the
+   * console line must be declared expected too or the negative journey fails
+   * on the very refusal it is asserting.
    */
   expectHttpFailure(urlPattern: RegExp, status?: number): void {
     this.options.allowHttpErrors.push(urlPattern);
-    // The recorder ignores by URL; the spec asserting the refusal confirms the
-    // expected status itself.
-    void status;
+    const code = status ?? 400;
+    this.options.ignoreConsole.push(
+      `Failed to load resource: the server responded with a status of ${code}`,
+    );
   }
 
   /**

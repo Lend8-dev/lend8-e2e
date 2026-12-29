@@ -161,7 +161,9 @@ test.describe('Lend8:Mortgages operator journeys', () => {
       });
       const base = {
         broker_id: broker.id,
-        closing_date: isoDate(10),
+        // The API declares `closing_date` as `date-time`; a bare calendar date
+        // is refused 422 before any field validation runs.
+        closing_date: `${isoDate(10)}T00:00:00Z`,
         amount: 400000,
         ltv: 70,
         province: 'ON',

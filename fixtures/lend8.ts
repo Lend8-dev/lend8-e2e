@@ -121,16 +121,26 @@ export async function createLicence(
   return res.body;
 }
 
-/** Create a draft mortgage deal. */
+/**
+ * Create a draft mortgage deal.
+ *
+ * `closing_date` is a `date-time` on the API (`chrono::DateTime<Utc>`), so a
+ * bare `YYYY-MM-DD` calendar date is refused 422 `premature end of input` -
+ * the helper widens a bare date to an RFC 3339 timestamp at the boundary. The
+ * console FORM is the other contract: the service accepts `YYYY-MM-DD` there.
+ */
 export async function createMortgage(
   api: ProxiedApi,
   brokerId: string,
   opts: { amount: number; ltv: number; closingDate: string; place?: string },
 ): Promise<MortgageView> {
   const place = opts.place ?? uniquePlace();
+  const closing = /^\d{4}-\d{2}-\d{2}$/.test(opts.closingDate)
+    ? `${opts.closingDate}T00:00:00Z`
+    : opts.closingDate;
   const res = await api.post<MortgageView>('/v1/mortgages', {
     broker_id: brokerId,
-    closing_date: opts.closingDate,
+    closing_date: closing,
     amount: opts.amount,
     ltv: opts.ltv,
     province: 'ON',

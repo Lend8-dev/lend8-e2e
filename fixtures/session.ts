@@ -192,9 +192,79 @@ export function openBrokerSession(
   return openAppSession(context, meta.productAppSlug, meta.envSlug, meta.orgSlug, persona, 'Sign In');
 }
 
+/**
+ * The app origin a BFF host serves: `bff.{app_host}` serves `https://{app_host}`.
+ * The BFF's origin gate allows exactly this value on a cookie-authenticated
+ * mutation (a cross-origin page cannot attach the session cookie).
+ */
+export function appOriginForBff(bffOrigin: string): string {
+  const host = new URL(bffOrigin).host.replace(/^bff\./, '');
+  return `https://${host}`;
+}
+
+/**
+ * A proxied service client that sends the same `Origin` a browser would.
+ *
+ * The BFF refuses a cookie-authenticated state-changing request that carries
+ * no `Origin` at all ("origin required"): a browser always sends one on a
+ * same-origin fetch, so the header's absence is the anomaly. The engine's
+ * `ProxiedApi` issues its requests from Node, where no browser supplies it,
+ * so the suite sets the app origin the BFF host serves - the origin the
+ * console at that host would send. This is the browser's own credential
+ * path, not a bypass: the session cookie and CSRF token still come from the
+ * signed-in page.
+ */
+export function browserProxiedApi(session: AuthSession, service: ProxyService): ProxiedApi {
+  const origin = appOriginForBff(session.bff);
+  const csrf = session.mutationHeaders['x-bff-csrf'];
+  const base = ProxiedApi.forSession(session, service);
+  const call = async (
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    path: string,
+    body?: unknown,
+  ): Promise<{ status: number; body: unknown; ok: boolean }> => {
+    const suffix = path.startsWith('/') ? path : `/${path}`;
+    const headers: Record<string, string> = {
+      accept: 'application/json',
+      origin,
+      referer: `${origin}/`,
+    };
+    if (method !== 'GET') {
+      if (!csrf) {
+        throw new Error(
+          `mutate through the proxy: ${method} ${path}: the session carries no CSRF token`,
+        );
+      }
+      headers['x-bff-csrf'] = csrf;
+    }
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    const res = await session.page.request.fetch(`${base.baseUrl}/proxy/${service}${suffix}`, {
+      method,
+      headers,
+      data: body === undefined ? undefined : JSON.stringify(body),
+      failOnStatusCode: false,
+    });
+    const text = await res.text();
+    let parsed: unknown = text;
+    try {
+      parsed = text.length > 0 ? JSON.parse(text) : null;
+    } catch {
+      // Not JSON - keep the raw text.
+    }
+    return { status: res.status(), body: parsed, ok: res.ok() };
+  };
+  return {
+    baseUrl: base.baseUrl,
+    get: (path: string) => call('GET', path),
+    post: (path: string, body?: unknown) => call('POST', path, body),
+    put: (path: string, body?: unknown) => call('PUT', path, body),
+    delete: (path: string) => call('DELETE', path),
+  } as unknown as ProxiedApi;
+}
+
 /** One proxied client for a signed-in session. */
 export function operatorApi(session: AuthSession, service: ProxyService): ProxiedApi {
-  return ProxiedApi.forSession(session, service);
+  return browserProxiedApi(session, service);
 }
 
 /** The console origin for a recorded tenant - the app instance the operator drives. */

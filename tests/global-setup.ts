@@ -181,6 +181,8 @@ export async function globalSetup(): Promise<void> {
   assertCliOk(env, 'globalSetup: create Lend8 prod env');
   const envId = extractId(env);
   if (!envId) throw new Error('globalSetup: env create returned no id');
+  /** The env id as a non-optional string for nested closures. */
+  const envIdStr: string = envId;
   logStep(`[setup] env created: ${envId}`);
 
   assertCliOk(
@@ -267,15 +269,29 @@ export async function globalSetup(): Promise<void> {
   ): Promise<{ instanceId: string; hostname: string; bffHostname: string }> {
     const hostname = `${slug}.${envSlug}.${tenantDomain}`;
     const bffHostname = new URL(bffUrl(slug, envSlug, orgSlug)).host;
+    // The instance id is resolved through the app owner's operator surface:
+    // `GET /v1/admin/instances?target_env_id=…` lists the env's instances
+    // with their hostname (a row-action page on the app SDUI admin).
+    //
+    // NOT `sys /v1/app-instance/auth-mode`: that route is the M2M cross-tenant
+    // surface (`require_m2m_cross_tenant` demands an `m2m` token or the
+    // platform-admin scope `sentin8:sys:admin`), and the tenant operator signs
+    // in through the device flow with the env/vertical admin scopes only - the
+    // call answered 403 and the lookup read it as "no application_id", so the
+    // setup failed right after a successful install. The operator list is the
+    // correct surface for a tenant-scoped run.
     const lookup = async (): Promise<string> => {
-      const authMode = await cliCall(
-        'sys',
-        'GET',
-        `/v1/app-instance/auth-mode?hostname=${encodeURIComponent(hostname)}`,
-      );
-      return authMode.exitCode === 0
-        ? ((authMode.json as { application_id?: string }).application_id ?? '')
-        : '';
+      // `--env <env_id>` already sends `target_env_id`; adding it to the path
+      // as well makes the query deserialize fail (duplicate field).
+      const listed = await cliCall('app', 'GET', '/v1/admin/instances', undefined, envIdStr);
+      if (listed.exitCode !== 0) {
+        return '';
+      }
+      const rows = Array.isArray(listed.json)
+        ? (listed.json as Array<{ id?: string; domain?: string }>)
+        : [];
+      const hit = rows.find((r) => (r.domain ?? '').toLowerCase() === hostname.toLowerCase());
+      return hit?.id ?? '';
     };
     let instanceId = await lookup();
     if (!instanceId) {
