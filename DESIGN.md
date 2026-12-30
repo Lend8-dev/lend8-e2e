@@ -56,6 +56,7 @@ graph TD
 | `playwright.config.ts` | One Chromium project; `globalSetup`/`globalTeardown`; base URL derived from the tenant coordinates; traces on failure. |
 | `tests/global-setup.ts` | Provisions the tenant (vertical init + enroll, org, prod env, seven services enabled, console and product app instances, the staff operator and the broker persona), runs the preflight guards, writes `.tmp/test-meta.json`, warms the tenant TLS leaves. |
 | `tests/global-teardown.ts` | Releases the fleet lock the guards took. |
+| `fixtures/lock.ts` | `takeFleetLockWaiting`: the engine fleet lock plus stale-lock reclaim and a bounded wait for a live peer holder. |
 | `fixtures/env.ts` | Every origin derived from `SENTIN8_DOMAIN` and the run's org/env coordinates through the engine; no literal hostname. |
 | `fixtures/cli.ts` | `sentin8-cli` runner (engine-owned) plus the Lend8 `vertical init`/`vertical enroll` helpers, the headless device-flow sign-in and the token refresh. |
 | `fixtures/state.ts` | Typed run meta (`TestMeta`) written once by global setup and read by every spec. |
@@ -176,7 +177,7 @@ service host directly.
 | A row action misses its row | `rowAction` scopes the click to the smallest row container and fails naming the row text. |
 | A spec reaches a DB/DSN/raw port | `assertNoBackdoor` fails the run before any test executes. |
 | A scenario lacks its business subtitle | `assertSubtitles` fails the run before any test executes. |
-| Another run holds the fleet | `takeFleetLock` refuses naming the holder. |
+| Another run holds the fleet | `takeFleetLockWaiting` names the holder and waits on a bounded poll; a holder whose pid is gone is reclaimed (a killed run never reaches teardown). Only an exhausted budget fails with the engine's refusal naming the live holder. |
 
 ## 7. Concurrency & Performance Model
 

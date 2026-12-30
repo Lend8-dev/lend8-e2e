@@ -106,6 +106,13 @@ run before any test, so a spec that reached a database or a raw infra port, or
 one that explains no business consequence, fails the run before a browser
 launches. The fleet lock is held for the run and released at teardown.
 
+The lock is tree-local and shared with the other vertical suites, so two runs
+never overlap. A lock whose holder pid is gone (a killed run never reaches
+teardown) is reclaimed and logged; a live holder is waited for on a bounded poll
+(`LEND8_E2E_LOCK_WAIT_S`, default 900 s; `0` fails fast naming the holder), so a
+concurrent peer suite costs wait time instead of a red exit for a run that never
+started.
+
 Run through the Makefile: `make install`, `make lint`, `make test` (or a single
 surface via `make console`, `make pages`, `make contract`, `make accounts`,
 `make mortgages`, `make criteria`, `make offers`, `make amendments`,

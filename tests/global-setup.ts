@@ -67,7 +67,12 @@ import { ensureTenantWarm } from '../fixtures/warmup.js';
 // the same value), run the preflight guards (no-backdoor, subtitle coverage)
 // BEFORE any test executes, and hold the fleet lock for the run.
 import { writeRunId } from '@sentin8/e2e-engine/run-id';
-import { runPreflightGuards, type FleetLock } from '@sentin8/e2e-engine/guards';
+import {
+  assertNoBackdoor,
+  assertSubtitles,
+  type FleetLock,
+} from '@sentin8/e2e-engine/guards';
+import { takeFleetLockWaiting } from '../fixtures/lock.js';
 
 const OPERATOR_PASSWORD = 'E2E-Operator-Passw0rd!';
 const BROKER_PASSWORD = 'E2E-Broker-Passw0rd!';
@@ -106,10 +111,14 @@ export async function globalSetup(): Promise<void> {
 
   // Integrity guards BEFORE any test executes: a spec that reaches a database
   // or a raw infra port, or one that explains no business consequence, fails
-  // the run here rather than mid-scenario. The guards also take the fleet lock
-  // (one run per fleet; released at teardown).
-  fleetLock = runPreflightGuards({
-    testsDir: join(process.cwd(), 'tests'),
+  // the run here rather than mid-scenario.
+  assertNoBackdoor(join(process.cwd(), 'tests'));
+  assertSubtitles(join(process.cwd(), 'tests'));
+  // Then the fleet lock: one run per fleet, released at teardown. A lock left by
+  // a killed run is reclaimed and a live peer holder is waited for (see
+  // fixtures/lock.ts) - refusing outright would turn a concurrent suite into a
+  // red exit for a run that never started.
+  fleetLock = await takeFleetLockWaiting({
     treeRoot: treeRoot(),
     label: `lend8-e2e ${runId}`,
   });
